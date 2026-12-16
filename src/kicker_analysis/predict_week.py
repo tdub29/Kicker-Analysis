@@ -42,6 +42,7 @@ PROC = ROOT / "data" / "processed"
 EXT = ROOT / "data" / "external"
 REPORTS = ROOT / "reports"
 FIRST_SEASON = 2015
+SERVING_RIDGE_FEATURES = [name for name in FEATURES if name != "total_line"]
 
 # Where the site payload goes. Nothing is resolved at import: a machine-specific
 # path computed at module level made the module fail to import anywhere but the
@@ -416,17 +417,14 @@ def run(week_override: int | None = None, force: bool = False,
     print(f"training on {len(train):,} completed kicker-games through "
           f"{int(last.season)} week {int(last.week)}")
 
-    # Two models, each doing the job it measurably wins. Ridge orders the board
-    # (its edge over the implied total and the career average is recomputed from
-    # the saved backtest for the site note, never typed in). The count model
-    # supplies the distribution; how its pooled rates compare with what happened
-    # is in reports/calibration_summary.csv.
+    # Keep the market reference and distribution separate from the serving ridge.
     from kicker_analysis.evaluate_rebuild import market_fit
     distribution = GlmKickerModel(scoring=scoring).fit(train)
     pred = distribution.predict(future).drop(columns=["crps"], errors="ignore")
     pred["distribution_mean_points"] = pred["exp_points"]
     market = market_fit(train)
-    pred["ridge_points"] = RidgeRanker().fit(train).predict(future)
+    ridge = RidgeRanker(features=SERVING_RIDGE_FEATURES).fit(train)
+    pred["ridge_points"] = ridge.predict(future)
     pred["exp_points"] = market.predict(future[["implied_total"]])
     out = pd.concat([future[["player_id", "player_display_name", "team", "opponent",
                              "is_home", "implied_total", "total_line", "team_spread",
@@ -441,6 +439,7 @@ def run(week_override: int | None = None, force: bool = False,
     out["scoring_spec"] = json.dumps(scoring.__dict__, sort_keys=True)
     out["distribution_version"] = "pooled-glm-total-allocation-v2-experimental"
     out["model_id"] = "implied-total-linear-reference-v2"
+    out["ridge_features"] = json.dumps(ridge.features)
     out["created_utc"] = created
     out["starter_status"] = "inferred from prior placekicking role; filtered by current roster, not a verified depth chart"
     out["training_cutoff"] = f"{int(last.season)}-W{int(last.week)}"
@@ -571,7 +570,10 @@ def write_site(df: pd.DataFrame, season: int, week: int, path: pathlib.Path) -> 
         raise ValueError("legacy/unidentified forecast cannot be promoted to the current app")
     if not df.season.eq(season).all() or not df.week.eq(week).all():
         raise ValueError("board season/week differs from export request")
-    for field in required - {"distribution_mean_points"}:
+    identities = required - {"distribution_mean_points"}
+    if "ridge_features" in df:
+        identities.add("ridge_features")
+    for field in identities:
         if df[field].nunique(dropna=False) != 1:
             raise ValueError(f"mixed board identity: {field}")
     first = df.iloc[0]
@@ -583,7 +585,8 @@ def write_site(df: pd.DataFrame, season: int, week: int, path: pathlib.Path) -> 
     payload = {
         "season": season, "week": week,
         "schemaVersion": 2,
-        "method": "Market reference: linear expected points from implied team total. Pooled count GLMs supply separate experimental distributions; ridge stays research-only.",
+        "method": ("The market reference uses implied team total. The volume-aware ridge supplies a separate "
+                   "point estimate, and pooled count models supply ranges."),
         "scoring": json.loads(first.scoring_spec),
         "scoringId": first.scoring_id,
         "modelId": first.model_id, "boardId": first.board_id,
@@ -591,7 +594,7 @@ def write_site(df: pd.DataFrame, season: int, week: int, path: pathlib.Path) -> 
         "createdUtc": first.created_utc, "trainingCutoff": first.training_cutoff,
         "status": "reference; predictive superiority unproven",
         "practicalTiePoints": .5,
-        "features": FEATURES,
+        "features": json.loads(first.ridge_features) if "ridge_features" in df else FEATURES,
         "note": "Historical 2018-2025 research was repeatedly inspected. No demonstrated practical improvement on real available-player lineup decisions. Differences under 0.5 expected points are practical ties. Experimental tails do not establish a better ceiling strategy.",
         "kickers": [
             {
