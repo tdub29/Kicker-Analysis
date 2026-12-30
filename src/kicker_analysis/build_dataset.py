@@ -65,6 +65,7 @@ import tempfile
 import time
 import urllib.request
 from datetime import datetime, timezone
+from http.client import IncompleteRead
 
 import pandas as pd
 
@@ -208,6 +209,15 @@ def _complete(path: pathlib.Path) -> bool:
 
 
 def _download(url: str, path: pathlib.Path) -> None:
+    """Retry an interrupted transfer once without publishing its partial file."""
+    try:
+        _download_once(url, path)
+    except (ConnectionError, TimeoutError, IncompleteRead) as exc:
+        print(f"  retrying {path.name} after interrupted download ({exc})")
+        _download_once(url, path)
+
+
+def _download_once(url: str, path: pathlib.Path) -> None:
     """Download `url` to `path` atomically, then record where it came from.
 
     The bytes go to a temporary file in the same directory and are moved into

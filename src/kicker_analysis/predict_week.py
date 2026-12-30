@@ -301,7 +301,8 @@ def _shown(path: pathlib.Path) -> str:
 def run(week_override: int | None = None, force: bool = False,
         out_path: pathlib.Path | None = None, site_out: str | None = None,
         max_days_ahead: int | None = None, scoring=BASE_SCORING,
-        processed: pathlib.Path | None = None) -> pd.DataFrame:
+        processed: pathlib.Path | None = None,
+        weekly_report_dir: pathlib.Path | None = None) -> pd.DataFrame:
     # The upcoming slate is decided from this file, so reading a cached copy
     # silently re-forecasts a week that is already over. Refresh it first.
     sources = sorted(pathlib.Path(__file__).parent.glob("*.py"))
@@ -341,7 +342,10 @@ def run(week_override: int | None = None, force: bool = False,
         return pd.DataFrame()
 
     created = datetime.now(timezone.utc).isoformat()
-    path = out_path or ROOT / "data/forecasts" / f"{season}_{week}_{created.replace(':', '')}_{scoring.identity[:10]}.csv"
+    if weekly_report_dir is not None:
+        path = weekly_report_dir / f"week_{season}_{week}_kickers.csv"
+    else:
+        path = out_path or ROOT / "data/forecasts" / f"{season}_{week}_{created.replace(':', '')}_{scoring.identity[:10]}.csv"
     # A site path from the environment is meant for the live board; a rebuilt past
     # week goes to the site only when --site-out names it on the command line.
     site = site_target(site_out) if (live or site_out) else None
@@ -858,8 +862,9 @@ if __name__ == "__main__":
                     help="replace an existing board CSV (it is a record; the "
                          "default refuses)")
     ap.add_argument("--out", type=pathlib.Path, default=None,
-                    help="write the board here instead of "
-                         "reports/week_<season>_<week>_kickers.csv")
+                    help="write the board here instead of the timestamped forecast path")
+    ap.add_argument("--weekly-report-dir", type=pathlib.Path,
+                    help="archive the live slate as week_<season>_<week>_kickers.csv")
     ap.add_argument("--site-out", default=None,
                     help=f"write the site payload here (default: ${SITE_ENV}; "
                          f"neither set means no site payload)")
@@ -874,7 +879,9 @@ if __name__ == "__main__":
         sys.exit(self_check())
     if a.week is not None and a.week < 1:
         ap.error("--week must be 1 or more")
+    if a.weekly_report_dir is not None and (a.week is not None or a.force or a.out is not None):
+        ap.error("--weekly-report-dir cannot be combined with --week, --force or --out")
     run(a.week, force=a.force, out_path=a.out, site_out=a.site_out,
         max_days_ahead=a.max_days_ahead, processed=a.processed_dir,
-        scoring=load_scoring(a.scoring_settings))
+        scoring=load_scoring(a.scoring_settings), weekly_report_dir=a.weekly_report_dir)
     sys.exit(0)
