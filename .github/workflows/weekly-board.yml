@@ -49,7 +49,7 @@ jobs:
         run: python src/kicker_analysis/prepare.py --refresh
 
       - name: Build the board
-        run: python src/kicker_analysis/predict_week.py --max-days-ahead 6
+        run: python src/kicker_analysis/predict_week.py --max-days-ahead 6 --weekly-report-dir reports
 
       - name: Commit a new board
         run: |
